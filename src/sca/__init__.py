@@ -4,16 +4,32 @@ import asyncio
 
 from claude_agent_sdk import (
     AssistantMessage,
+    ClaudeAgentOptions,
     ClaudeSDKClient,
     TextBlock,
+    ToolResultBlock,
+    ToolUseBlock,
 )
 
 
 async def run_agent() -> None:
     """Run the agent in simple turn-based mode."""
+    options = ClaudeAgentOptions(
+        # Allow basic file operations; these are already provided by the SDK
+        allowed_tools=["Read", "Write"],
+        # The system prompt is the initial context for the agent:
+        system_prompt="""
+            You are a helpful coding assistant.
+            In this environment you have access to a set of tools you can use to 
+            help users achieve their goals.
+        """,
+        # We'll use the Sonnet model, which is good at tool use:
+        model="sonnet",
+    )
+
     # The client handles the connection to the Claude Code agent platform,
     # managing the conversation state and message streaming:
-    async with ClaudeSDKClient() as client:
+    async with ClaudeSDKClient(options=options) as client:
         print("Welcome to your simple agent! (Ctrl+D to exit)")
         while True:
             print()
@@ -33,10 +49,12 @@ async def run_agent() -> None:
                     case AssistantMessage():
                         for block in msg.content:
                             # And lots of block types, but we only care about
-                            # the text blocks:
+                            # the text blocks and tool use blocks:
                             match block:
                                 case TextBlock():
                                     print(f"Claude: {block.text}")
+                                case ToolUseBlock():
+                                    print(f"Using tool: {block.name}")
 
 
 def main() -> None:
