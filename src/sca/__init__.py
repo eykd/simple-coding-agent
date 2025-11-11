@@ -6,9 +6,12 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    Message,
+    ResultMessage,
     TextBlock,
     ToolUseBlock,
 )
+from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import (
@@ -54,6 +57,24 @@ class AgentApp(App):
         yield TextArea(placeholder="Enter your query here...", id="input")
         yield Footer()
 
+    def on_load(self) -> None:
+        """Event handler for when the app is loaded and ready."""
+        # Prepare the agent client:
+        self.client = ClaudeSDKClient(
+            options=ClaudeAgentOptions(
+                # Allow basic file operations; these are already provided by the SDK
+                allowed_tools=["Read", "Write"],
+                # The system prompt is the initial context for the agent:
+                system_prompt="""
+                    You are a helpful coding assistant.
+                    In this environment you have access to a set of tools you can use to
+                    help users achieve their goals.
+                """,
+                # We'll use the Sonnet model, which is good at tool use:
+                model="sonnet",
+            )
+        )
+
     async def on_mount(self) -> None:
         """Event handler for after all UI widgets are mounted."""
         # We can query by CSS selector:
@@ -77,10 +98,58 @@ class AgentApp(App):
         # Capture keyboard focus for the input text area:
         self.input_widget.focus()
 
+        # Start the agent worker once the UI is ready:
+        self._run_agent()
+
     async def action_submit_query(self) -> None:
         """Submit the user's query to the agent."""
-        # Just a placeholder for now:
+        # Send the user's message to the agent:
+        user_query = self.input_widget.text
+        await self.client.query(user_query)
         self.input_widget.text = ""
+        await self.append_markdown(f"**User:** {user_query}\n\n")
+
+    @work(exclusive=True)
+    async def _run_agent(self) -> None:
+        """Run the agent to receive messages in the background."""
+        async with self.client:
+            await self.append_markdown("=== Agent started ===\n\n")
+            # Receive messages from the agent in a loop:
+            while True:
+                async for message in self.client.receive_messages():
+                    await self._handle_message(message)
+
+    async def _handle_message(self, message: Message) -> None:
+        """Display a message in the markdown widget."""
+        match message:
+            case AssistantMessage():
+                for block in message.content:
+                    match block:
+                        case TextBlock():
+                            await self.append_markdown(
+                                f"**Claude:** {block.text}\n\n"
+                            )
+                        case ToolUseBlock():
+                            await self.append_markdown(
+                                f"*Using tool:* {block.name}\n\n"
+                            )
+                        case _:
+                            pass
+            case ResultMessage():  # This is the last message in the response.
+                await self.append_markdown(
+                    f"=== Result ended -- Total Cost: ${message.total_cost_usd:.4f} ===\n\n"
+                )
+                self.bell()  # Ring an audible bell in the terminal.
+            case _:
+                pass
+
+    async def append_markdown(self, text: str) -> None:
+        """Append text to the Markdown document.
+
+        This uses the more-efficient stream-based approach to appending text
+        to the Markdown document.
+        """
+        await self.markdown_stream.write(text)
 
 
 async def run_agent() -> None:
